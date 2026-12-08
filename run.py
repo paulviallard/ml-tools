@@ -410,6 +410,12 @@ class LaunchConfig():
                 # We add the dependencies of the recursion in the set
                 section_after_dependency.update(subtree_after_dependency)
 
+                # If we are in sequential mode, the next recursion needs to
+                # depend on this one
+                if(job_tree[5] is True):
+                    section_before_dependency = get_sorted_run_name_list(
+                        section_after_dependency)
+
                 continue
 
             # We increase the run index
