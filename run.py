@@ -156,11 +156,20 @@ class LaunchConfig():
                     if re.match(r'^!', job_name_list[2]):
                         job_tuple[5] = True
 
-                    # We insert the new node in the dict
-                    job_dict[job_name_list[2]] = job_tuple
-                    # We insert the new node in the parent node that is
-                    # associated to "sth1"
-                    job_dict[job_name_list[0]][3].append(job_tuple)
+                    # We get the parent node that is associated to "sth1"
+                    parent_tuple = job_dict[job_name_list[0]]
+
+                    # If the section is recursive (e.g., "[sth1 -> sth1]"),
+                    if(job_name_list[0] == job_name_list[2]):
+                        # it has the same subtrees as the first section,
+                        # that keeps the name
+                        job_tuple[3] = parent_tuple[3]
+                    # Otherwise, we insert the new node in the dict
+                    else:
+                        job_dict[job_name_list[2]] = job_tuple
+
+                    # We insert the new node in the parent node
+                    parent_tuple[3].append(job_tuple)
 
                 # We keep this node
                 prog_previous = job_name_list[2]
