@@ -23,19 +23,14 @@ class CollectLaunchConfig(LaunchConfig):
 
     def __init__(self, f, job_id_list=None):
         self.__run_dict = {}
-        self.__param = None
         super().__init__(f, job_id_list)
 
-    def _get_var_list(self, param_list, known_param, known_var):
-        # We get the parameters of a given run_id
-        self.__param = dict(known_param)
-        return super()._get_var_list(param_list, known_param, known_var)
-
-    def _run_command(self, command, run_name=None, job_list=None):
+    def _run_command(self, command, run_name=None, job_list=None,
+                     param=None, job_tree=None):
         # When "running" a command, we save the parameters in the dict
-        run_id = self.__param["run_id"]
-        del self.__param["job_id"]
-        self.__run_dict[run_id] = self.__param
+        param = dict(param)
+        del param["job_id"]
+        self.__run_dict[param["run_id"]] = param
 
     def get_run_dict(self):
         return dict(self.__run_dict)

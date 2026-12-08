@@ -21,33 +21,21 @@ class CollectLaunchConfig(LaunchConfig):
 
     def __init__(self, f, job_id_list=None):
         self.__run_dict = {}
-        self.__param = None
-        self.__command = None
         super().__init__(f, job_id_list)
 
-    def _get_var_list(self, param_list, known_param, known_var):
-        # We get the parameters of a given run_id
-        self.__param = dict(known_param)
-        return super()._get_var_list(param_list, known_param, known_var)
-
-    def _get_command(self, job_tree):
-        # We get the command (before the replacements)
-        self.__command = super()._get_command(job_tree)
-        # We get the name of the section
-        self.__section = (job_tree[0] or "").lstrip("!")
-        return self.__command
-
-    def _run_command(self, command, run_name=None, job_list=None):
-        # When "running" a command, we save the command, the parameters and
-        # the name of the section in the dict
-        run_id = self.__param["run_id"]
-        del self.__param["run_id"]
-        del self.__param["tree_id"]
-        del self.__param["job_id"]
+    def _run_command(self, command, run_name=None, job_list=None,
+                     param=None, job_tree=None):
+        # When "running" a command, we save the command (before the
+        # replacements), the parameters and the name of the section in the dict
+        param = dict(param)
+        run_id = param["run_id"]
+        del param["run_id"]
+        del param["tree_id"]
+        del param["job_id"]
         self.__run_dict[run_id] = {
-            "param": self.__param,
-            "command": self.__command,
-            "section": self.__section,
+            "param": param,
+            "command": self._get_command(job_tree),
+            "section": (job_tree[0] or "").lstrip("!"),
         }
 
     def get_run_dict(self):

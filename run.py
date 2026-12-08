@@ -75,7 +75,9 @@ class LaunchConfig():
         # 5- Sub-tree containing the jobs that need to be run after the
         # previous sub-tree
         # 6- Flag to run sequentially the jobs of a node
-        job_tuple = [None, None, None, [], [], False]
+        # 7- Sub-tree containing the jobs that need to be run before the
+        # job of the node (for every set of hyperparameters)
+        job_tuple = [None, None, None, [], [], False, []]
         self.job_tree = job_tuple
 
         # We initialize a dict to insert easily in the tree
@@ -89,14 +91,14 @@ class LaunchConfig():
 
             # We remove the space in the sections of the ini file
             job_name_list = job_name.replace(" ", "")
-            job_name_list = re.split(r'\s*(\|?->)\s*', job_name_list)
+            job_name_list = re.split(r'\s*(\|?->|<-)\s*', job_name_list)
 
             # If the section can be rewritten as "[someth]"
             if(len(job_name_list) == 1):
 
                 # We initialize the node of the tree with its "data"
                 job_tuple = [job_name_list[0], prog_previous,
-                             config[job_name], [], [], False]
+                             config[job_name], [], [], False, []]
 
                 # We check if we need to run sequentially the jobs
                 # and update the flag
@@ -113,11 +115,11 @@ class LaunchConfig():
 
             elif(len(job_name_list) == 3):
 
-                # If the section can be rewriten as "[-> sth]"
+                # If the section can be rewriten as "[-> sth]" or "[<- sth]"
                 if(job_name_list[0] == ""):
                     # We initialize the node of the tree with its "data"
                     job_tuple = [job_name_list[2], prog_previous,
-                                 config[job_name], [], [], False]
+                                 config[job_name], [], [], False, []]
 
                     # We check if we need to run sequentially the jobs
                     # and update the flag
@@ -126,14 +128,18 @@ class LaunchConfig():
 
                     # We insert the new node in the dict
                     job_dict[job_name_list[2]] = job_tuple
-                    # We insert the new node in the parent node
-                    job_dict[prog_previous][3].append(job_tuple)
+                    # We insert the new node in the parent node (the root
+                    # has no job, so nothing can be run before it)
+                    if(job_name_list[1] == "<-" and prog_previous is not None):
+                        job_dict[prog_previous][6].append(job_tuple)
+                    else:
+                        job_dict[prog_previous][3].append(job_tuple)
 
                 # If the section can be rewriten as "[sth1 |-> sth2]"
                 elif(job_name_list[1] == "|->"):
                     # We initialize the node of the tree with its "data"
                     job_tuple = [job_name_list[2], job_name_list[0],
-                                 config[job_name], [], [], False]
+                                 config[job_name], [], [], False, []]
 
                     # We check if we need to run sequentially the jobs
                     # and update the flag
@@ -145,11 +151,12 @@ class LaunchConfig():
                     # We insert the new node in the node indicated by "someth1"
                     job_dict[job_name_list[0]][4].append(job_tuple)
 
-                # If the section can be rewriten as "[sth1 -> sth2]"
-                elif(job_name_list[1] == "->"):
+                # If the section can be rewriten as "[sth1 -> sth2]" or
+                # "[sth1 <- sth2]"
+                elif(job_name_list[1] in ["->", "<-"]):
                     # We initialize the node of the tree with its "data"
                     job_tuple = [job_name_list[2], job_name_list[0],
-                                 config[job_name], [], [], False]
+                                 config[job_name], [], [], False, []]
 
                     # We check if we need to run sequentially the jobs
                     # and update the flag
@@ -164,12 +171,16 @@ class LaunchConfig():
                         # it has the same subtrees as the first section,
                         # that keeps the name
                         job_tuple[3] = parent_tuple[3]
+                        job_tuple[6] = parent_tuple[6]
                     # Otherwise, we insert the new node in the dict
                     else:
                         job_dict[job_name_list[2]] = job_tuple
 
                     # We insert the new node in the parent node
-                    parent_tuple[3].append(job_tuple)
+                    if(job_name_list[1] == "<-"):
+                        parent_tuple[6].append(job_tuple)
+                    else:
+                        parent_tuple[3].append(job_tuple)
 
                 # We keep this node
                 prog_previous = job_name_list[2]
@@ -342,7 +353,7 @@ class LaunchConfig():
                 prog_subtree, prog_subtree[2], {}, {}, [], known_tree_id)
 
     def _run(self, job_tree, param_list,
-             known_param, known_var, known_dependency, known_tree_id):
+             known_param, known_var, section_before_dependency, known_tree_id):
 
         # We keep the old parameters to check if there is a problem
         old_param_list = param_list
@@ -351,10 +362,13 @@ class LaunchConfig():
         param_list, todo_param_list = self._get_param_list(
             param_list, known_param)
 
-        # We initialize the run dependencies (we use a set to add the new
-        # ones quickly, and we only sort them when it is needed)
-        known_dependency = get_sorted_run_name_list(known_dependency)
-        dependency_1 = set(known_dependency)
+        # "{}_before_dependency": the jobs that the {} depends on
+        # "{}_after_dependency": the jobs that what comes after the {} depends
+        # on
+        section_before_dependency = get_sorted_run_name_list(
+            section_before_dependency)
+        # (a set to add the new jobs quickly, we only sort it when needed)
+        section_after_dependency = set(section_before_dependency)
 
         # For each combination of params
         for param in itertools.product(*param_list.values()):
@@ -385,16 +399,16 @@ class LaunchConfig():
                 # (that will be launched in this recursion)
                 job_subtree = [
                     job_tree[0], job_tree[1], job_tree[2],
-                    job_tree[3], [], job_tree[5]]
+                    job_tree[3], [], job_tree[5], job_tree[6]]
 
                 # We run recursively the algorithm with the interpreted
                 # parameters (to run the new loops ...)
-                dependency_ = self._run(
+                subtree_after_dependency = self._run(
                     job_subtree, todo_param_list, known_param_,
-                    known_var, known_dependency, known_tree_id)
+                    known_var, section_before_dependency, known_tree_id)
 
                 # We add the dependencies of the recursion in the set
-                dependency_1.update(dependency_)
+                section_after_dependency.update(subtree_after_dependency)
 
                 continue
 
@@ -430,66 +444,93 @@ class LaunchConfig():
                 self.tree_dict[self.__run_index] = tree_id
                 self.tree_dict[tree_id] = self.__run_index
 
-                # We interpret the command (with the variables)
-                command = self._construct_command(command, var_)
-
-                # We run the command if the job id is in the list
-                if(is_selected):
-                    self._run_command(command, run_name, known_dependency)
-
             # Otherwise, if the command does not exist,
             # we decrease the run index
             else:
                 self.__run_index -= 1
 
-            # For each subtree (of type "[-> sth]" or "[sth1 -> sth2]")
+            # The subtrees of this run share the count of their tree_id
             child_tree_id = list(tree_id)+[0]
+
+            # This run waits for the dependencies of the section
+            run_before_dependency = section_before_dependency
+
+            # For each subtree (of type "[<- sth]" or "[sth1 <- sth2]")
+            for job_subtree in job_tree[6]:
+
+                # We run recursively the subtree (and we get the dependency)
+                subtree_after_dependency = self._run(
+                    job_subtree, job_subtree[2], param_,
+                    var_, section_before_dependency, child_tree_id)
+
+                # We add the new dependencies in the set
+                section_after_dependency.update(subtree_after_dependency)
+                # and this run also waits for them
+                run_before_dependency = get_sorted_run_name_list(
+                    set(run_before_dependency).union(subtree_after_dependency))
+
+            # If the command exists
+            if(command is not None):
+                # We interpret the command (with the variables)
+                command = self._construct_command(command, var_)
+
+                # We run the command if the job id is in the list
+                if(is_selected):
+                    self._run_command(
+                        command, run_name, run_before_dependency,
+                        param_, job_tree)
+
+            # For each subtree (of type "[-> sth]" or "[sth1 -> sth2]")
             for job_subtree in job_tree[3]:
 
                 # We update the dependencies: if the id is in the list
                 # (and if the command exists), we add
                 # the job id in the dependencies
                 if(is_selected and command is not None):
-                    new_known_dependency = known_dependency+[run_name]
+                    child_before_dependency = run_before_dependency+[run_name]
                 else:
-                    new_known_dependency = known_dependency
+                    child_before_dependency = run_before_dependency
 
                 # We run recursively the subtree (and we get the dependency)
-                dependency_ = self._run(
+                subtree_after_dependency = self._run(
                     job_subtree, job_subtree[2], param_,
-                    var_, new_known_dependency, child_tree_id)
+                    var_, child_before_dependency, child_tree_id)
 
                 # We add the new dependencies in the set
-                dependency_1.update(dependency_)
+                section_after_dependency.update(subtree_after_dependency)
 
-            # We add our current run in the (first) dependency list if the job
+            # We add our current run in the after dependency if the job
             # id is in the list (and if the command exists)
             if(is_selected and command is not None):
-                dependency_1.add(run_name)
+                section_after_dependency.add(run_name)
 
             # If we are in sequential mode, then, we need to update
-            # the known dependency and run sequentially the jobs inside a node
+            # the before dependency of the section, to run sequentially
             if(job_tree[5] is True):
-                known_dependency = get_sorted_run_name_list(dependency_1)
+                section_before_dependency = get_sorted_run_name_list(
+                    section_after_dependency)
 
-        # We create a second (and final) dependency set
-        dependency_2 = set(dependency_1)
+        # We keep this list before the loop: a "|->" subtree must not wait for
+        # the other ones
+        sorted_section_after_dependency = get_sorted_run_name_list(
+            section_after_dependency)
 
         # For each subtree (of type "[sth1 |-> sth2]")
-        sorted_dependency_1 = get_sorted_run_name_list(dependency_1)
         for job_subtree in job_tree[4]:
 
             # We run recursively the subtree (and we get the dependency)
-            dependency_ = self._run(
+            subtree_after_dependency = self._run(
                 job_subtree, job_subtree[2],
-                known_param, known_var, sorted_dependency_1, known_tree_id)
+                known_param, known_var, sorted_section_after_dependency,
+                known_tree_id)
             # We add the new dependencies in the set
-            dependency_2.update(dependency_)
+            section_after_dependency.update(subtree_after_dependency)
 
         # We return the dependencies of the node
-        return get_sorted_run_name_list(dependency_2)
+        return get_sorted_run_name_list(section_after_dependency)
 
-    def _run_command(self, command, run_name=None, job_list=None):
+    def _run_command(self, command, run_name=None, job_list=None,
+                     param=None, job_tree=None):
         # To be implemented!
         raise NotImplementedError
 
@@ -498,7 +539,8 @@ class LaunchConfig():
 
 class PrintLaunchConfig(LaunchConfig):
 
-    def _run_command(self, command, run_name=None, dependency=None):
+    def _run_command(self, command, run_name=None, dependency=None,
+                     param=None, job_tree=None):
         # We create the message (with the run_id instead of the run name,
         # and with the compressed dependencies, e.g., "1:3,6")
         run_id = int(run_name.split("_")[-1])
@@ -518,7 +560,8 @@ class PrintLaunchConfig(LaunchConfig):
 
 class LocalLaunchConfig(LaunchConfig):
 
-    def _run_command(self, command, run_name=None, job_list=None):
+    def _run_command(self, command, run_name=None, job_list=None,
+                     param=None, job_tree=None):
         # We execute the command in the shell
         subprocess.call(command, shell=True)
 
@@ -553,7 +596,8 @@ class ClusterLaunchConfig(LaunchConfig):
         if(self.queue is not None):
             self.__submit_todo_list()
 
-    def _run_command(self, command, run_name=None, job_list=None):
+    def _run_command(self, command, run_name=None, job_list=None,
+                     param=None, job_tree=None):
         # If the queue is not limited, we directly submit the job
         if(self.queue is None):
             self._submit(command, run_name, job_list)
